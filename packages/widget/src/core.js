@@ -141,16 +141,61 @@ function qgateCore() {
     };
   }
 
-  // Reads d from the challenge payload (unauthenticated; only used to know when to stop).
-  function difficultyOf(challenge) {
+  function sha256(bytes) {
+    var h = new Int32Array(IV);
+    var block = new Int32Array(16);
+    var padded = new Uint8Array(((bytes.length + 8) >> 6) * 64 + 64);
+    var i, j;
+    padded.set(bytes);
+    padded[bytes.length] = 0x80;
+    for (i = 0; i < 4; i++) padded[padded.length - 1 - i] = ((bytes.length * 8) >>> (8 * i)) & 0xff;
+    for (i = 0; i < padded.length; i += 64) {
+      for (j = 0; j < 16; j++) block[j] = word(padded, i + 4 * j);
+      compress(h, block);
+    }
+    var out = new Uint8Array(32);
+    for (i = 0; i < 32; i++) out[i] = (h[i >> 2] >>> (24 - 8 * (i & 3))) & 0xff;
+    return out;
+  }
+
+  // Whole search, blocking (worker). prefix is the challenge, or challenge ":" w in memory mode.
+  function solveGate(prefix, d) {
+    if (d < 0) throw new Error("bad challenge");
+    var search = searcher(prefix);
+    for (var from = 0; from < 1e9; from += 100000) {
+      var n = search(d, from, 100000);
+      if (n >= 0) return n;
+    }
+    throw new Error("no solution");
+  }
+
+  // The challenge payload (unauthenticated; only used to know what work to do and when to stop).
+  function payloadOf(challenge) {
     try {
       var p = challenge.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      var d = JSON.parse(atob(p + "===".slice((p.length + 3) % 4))).d;
-      return typeof d === "number" && d >= 0 && d <= 32 ? d : -1;
+      return JSON.parse(atob(p + "===".slice((p.length + 3) % 4))) || {};
     } catch {
-      return -1;
+      return {};
     }
   }
 
-  return { searcher: searcher, difficultyOf: difficultyOf };
+  function difficultyOf(challenge) {
+    var d = payloadOf(challenge).d;
+    return typeof d === "number" && d >= 0 && d <= 32 ? d : -1;
+  }
+
+  /** { ln, k } when the challenge asks for memory-hard work, else null. */
+  function memoryOf(challenge) {
+    var m = payloadOf(challenge).m;
+    return m && m.ln >= 10 && m.ln <= 17 && m.k >= 0 && m.k <= 12 ? { ln: m.ln, k: m.k } : null;
+  }
+
+  return {
+    searcher: searcher,
+    solveGate: solveGate,
+    sha256: sha256,
+    bytesOf: bytesOf,
+    difficultyOf: difficultyOf,
+    memoryOf: memoryOf,
+  };
 }

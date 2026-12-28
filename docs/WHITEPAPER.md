@@ -140,7 +140,8 @@ There is nothing for a person to fail: when the score is low the site decides wh
 
 1. **Beta (now):** npm package, browser script, sidecar, examples, static site on GitHub Pages.
 2. **Before 1.0:** phone measurements and default tuning; external security review of the code and
-   pinned libraries; memory-hard PoW (e.g. Argon2id in WebAssembly) to narrow the GPU advantage.
+   pinned libraries; memory-hard PoW was prototyped with scrypt and is not recommended: see
+   [MEMORY_HARD.md](MEMORY_HARD.md).
 3. **Later:** native packages for other languages where the sidecar is not convenient.
 
 ## References

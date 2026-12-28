@@ -14,6 +14,16 @@ import { b64url, b64urlJson, equalBytes, fromB64url, isInt, isStr, parseB64urlJs
 export const CHALLENGE_PREFIX = "qgc1";
 export const MAX_DIFFICULTY = 32;
 
+/** Fixed scrypt salt of memory mode: the challenge in the password already makes every input unique. */
+export const MEMORY_SALT = "qgm1";
+export const MEMORY_LIMITS = { minLogN: 10, maxLogN: 17, maxBits: 12 } as const;
+
+/** Experimental memory-hard work: scrypt(challenge ":" w) with N = 2^ln, r = 8, p = 1 and k leading zero bits. */
+export interface MemoryWork {
+  ln: number;
+  k: number;
+}
+
 export interface ChallengePayload {
   /** Challenge id, random 128-bit, base64url. Used for replay protection. */
   cid: string;
@@ -30,6 +40,8 @@ export interface ChallengePayload {
   ims?: number;
   /** Action the challenge was requested for (optional; bound into the pass token). */
   act?: string;
+  /** Memory-hard work required on top of `d` (experimental, absent by default). */
+  m?: MemoryWork;
 }
 
 export const ACTION_RE = /^[A-Za-z0-9_/-]{1,64}$/;
@@ -44,6 +56,7 @@ export interface IssueChallengeInput {
   /** Unix milliseconds; defaults to `now * 1000` when `now` is given, else Date.now(). */
   nowMs?: number;
   action?: string;
+  memory?: MemoryWork;
 }
 
 export function issueChallenge(input: IssueChallengeInput): { challenge: string; payload: ChallengePayload } {
@@ -53,6 +66,7 @@ export function issueChallenge(input: IssueChallengeInput): { challenge: string;
     throw new Error(`difficulty must be an integer in [0, ${MAX_DIFFICULTY}]`);
   }
   if (input.action !== undefined && !ACTION_RE.test(input.action)) throw new Error("invalid action");
+  if (input.memory !== undefined && !isMemoryWork(input.memory)) throw new Error("invalid memory work");
   const ims = input.nowMs ?? (input.now !== undefined ? input.now * 1000 : Date.now());
   const iat = input.now ?? Math.floor(ims / 1000);
   const payload: ChallengePayload = {
@@ -64,6 +78,7 @@ export function issueChallenge(input: IssueChallengeInput): { challenge: string;
     exp: iat + (input.ttlSeconds ?? 120),
     ims,
     ...(input.action !== undefined ? { act: input.action } : {}),
+    ...(input.memory !== undefined ? { m: { ln: input.memory.ln, k: input.memory.k } } : {}),
   };
   const body = `${CHALLENGE_PREFIX}.${b64urlJson(payload)}`;
   const tag = hmac(sha256, hmacKey, utf8(body));
@@ -77,6 +92,11 @@ export interface VerifySolutionInput {
   hmacKey: Uint8Array;
   challenge: string;
   nonce: string;
+  /**
+   * Required when the challenge asks for memory work. Only the cheap hash gate over it is checked here:
+   * the caller must then run scrypt on memoryInput(challenge, memoryNonce) and check payload.m.k bits.
+   */
+  memoryNonce?: string;
   expectedSiteKey: string;
   /** Exact hostname, or a predicate (e.g. an allow-list) checked after the MAC. */
   expectedHostname: string | ((hostname: string) => boolean);
@@ -118,10 +138,34 @@ export function verifySolution(input: VerifySolutionInput): VerifySolutionResult
       ? input.expectedHostname(payload.hn)
       : payload.hn === input.expectedHostname;
   if (!hostOk) return { ok: false, error: "wrong-hostname" };
-  if (leadingZeroBits(powHash(input.challenge, input.nonce)) < payload.d) {
+  if (payload.m !== undefined && input.memoryNonce === undefined) return { ok: false, error: "insufficient-work" };
+  if (input.memoryNonce !== undefined && (payload.m === undefined || !MEMORY_NONCE_RE.test(input.memoryNonce)))
+    return { ok: false, error: "malformed" };
+  const gated = input.memoryNonce === undefined ? input.challenge : memoryInput(input.challenge, input.memoryNonce);
+  if (leadingZeroBits(powHash(gated, input.nonce)) < payload.d) {
     return { ok: false, error: "insufficient-work" };
   }
   return { ok: true, payload };
+}
+
+const MEMORY_NONCE_RE = /^[0-9]{1,8}$/;
+
+/** scrypt password for one memory nonce, and the prefix of the hash gate bound to it. */
+export function memoryInput(challenge: string, memoryNonce: string): string {
+  return `${challenge}:${memoryNonce}`;
+}
+
+export function isMemoryWork(m: unknown): m is MemoryWork {
+  if (typeof m !== "object" || m === null || Array.isArray(m)) return false;
+  const o = m as Record<string, unknown>;
+  return (
+    isInt(o.ln) &&
+    o.ln >= MEMORY_LIMITS.minLogN &&
+    o.ln <= MEMORY_LIMITS.maxLogN &&
+    isInt(o.k) &&
+    o.k >= 0 &&
+    o.k <= MEMORY_LIMITS.maxBits
+  );
 }
 
 function isChallengePayload(p: unknown): p is ChallengePayload {
@@ -137,7 +181,8 @@ function isChallengePayload(p: unknown): p is ChallengePayload {
     isInt(o.iat) &&
     isInt(o.exp) &&
     (o.ims === undefined || isInt(o.ims)) &&
-    (o.act === undefined || (typeof o.act === "string" && ACTION_RE.test(o.act)))
+    (o.act === undefined || (typeof o.act === "string" && ACTION_RE.test(o.act))) &&
+    (o.m === undefined || isMemoryWork(o.m))
   );
 }
 
