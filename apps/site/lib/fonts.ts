@@ -1,4 +1,4 @@
-import { Geist, Geist_Mono, Noto_Sans_Arabic, Noto_Sans_Devanagari, Source_Serif_4 } from "next/font/google";
+import { Geist, Geist_Mono, IBM_Plex_Sans, Noto_Sans_Arabic, Noto_Sans_Devanagari } from "next/font/google";
 
 // next/font downloads these at build time and serves them from our own origin (no Google request at runtime).
 export const geist = Geist({ subsets: ["latin", "latin-ext", "cyrillic"], variable: "--font-geist", display: "swap" });
@@ -8,12 +8,12 @@ export const geistMono = Geist_Mono({
   display: "swap",
   preload: false,
 });
-export const serif = Source_Serif_4({
+// Headings: IBM Plex Sans, a sober engineering grotesk (Latin, Cyrillic, Greek cover 18 of the 22 locales).
+export const display = IBM_Plex_Sans({
   subsets: ["latin", "latin-ext", "cyrillic", "greek"],
-  variable: "--font-serif",
+  weight: ["500", "600"],
+  variable: "--font-heading",
   display: "swap",
-  axes: ["opsz"],
-  style: ["normal", "italic"],
 });
 // Script fonts: declared with unicode-range, never preloaded, so other languages download nothing.
 export const arabic = Noto_Sans_Arabic({

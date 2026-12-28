@@ -14,6 +14,7 @@ qGATE 2.0 is a free, open source add-on that runs next to an existing reCAPTCHA.
 ### Changed
 - License: Apache-2.0.
 - Scoring uses the server-measured implied hash rate instead of client timings.
+- Site headings use IBM Plex Sans (self-hosted) instead of Source Serif 4.
 
 ### Removed
 - The hosted service of the 1.x pre-release: accounts, dashboard, site keys, plans and billing.
