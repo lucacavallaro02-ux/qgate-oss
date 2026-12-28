@@ -1,0 +1,13 @@
+{
+  "name": "qgate-examples-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end test of examples/node-express in Chromium: real reCAPTCHA v2 test widget plus qGATE.",
+  "scripts": {
+    "test": "node --test express.e2e.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  },
+  "license": "Apache-2.0"
+}

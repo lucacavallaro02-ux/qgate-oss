@@ -1,0 +1,65 @@
+name: Release
+# Publishes the `qgate` npm package and the browser files for a signed version tag (vX.Y.Z).
+# - npm trusted publishing (OIDC): no npm token is stored anywhere; npm adds provenance automatically.
+# - The browser files get sha384 SRI values and a GitHub build provenance attestation.
+# - Runs in the protected `release` environment: the maintainer approves each run (required reviewer).
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, test, publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # npm trusted publishing + attestation signing
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Tag must match the package version
+        run: |
+          v="$(node -p "require('./packages/server/package.json').version")"
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package $v"; exit 1; }
+      - name: Build package
+        run: npm run build --workspace qgate --if-present
+      - name: SRI values for the browser files
+        id: sri
+        working-directory: packages/server/browser
+        run: |
+          : > SRI.txt
+          for f in qgate.js qgate-worker.js; do
+            echo "$f sha384-$(openssl dgst -sha384 -binary "$f" | openssl base64 -A)" >> SRI.txt
+          done
+          cat SRI.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            packages/server/browser/qgate.js
+            packages/server/browser/qgate-worker.js
+      - name: Publish to npm (trusted publishing, provenance)
+        # npm >= 11.5.1 is required for OIDC trusted publishing.
+        run: npx --yes npm@11.21.3 publish --workspace qgate --access public --provenance
+      - name: GitHub release with browser files and SRI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "qGATE $GITHUB_REF_NAME"
+          --notes-file packages/server/browser/SRI.txt
+          packages/server/browser/qgate.js packages/server/browser/qgate-worker.js packages/server/browser/SRI.txt

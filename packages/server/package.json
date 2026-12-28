@@ -1,0 +1,66 @@
+{
+  "name": "qgate",
+  "version": "2.0.0-beta.1",
+  "description": "Free, open source proof-of-work add-on that runs next to the reCAPTCHA you already use. Challenges, verification and optional ML-DSA-65 pass tokens on your own server.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "types": "./dist/server/src/index.d.ts",
+      "default": "./dist/server/src/index.js"
+    },
+    "./browser/qgate.js": "./browser/qgate.js",
+    "./browser/qgate-worker.js": "./browser/qgate-worker.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "qgate": "./dist/server/bin/qgate.js"
+  },
+  "files": [
+    "dist",
+    "browser",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
+  },
+  "publishConfig": {
+    "provenance": true,
+    "access": "public"
+  },
+  "devDependencies": {
+    "@qgate/protocol": "*",
+    "@types/pg": "8.23.1",
+    "ioredis": "6.1.1",
+    "pg": "8.23.1"
+  },
+  "peerDependencies": {
+    "ioredis": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "ioredis": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucacavallaro02-ux/qgate-oss.git",
+    "directory": "packages/server"
+  },
+  "homepage": "https://github.com/lucacavallaro02-ux/qgate-oss/tree/main/packages/server#readme",
+  "bugs": {
+    "url": "https://github.com/lucacavallaro02-ux/qgate-oss/issues"
+  }
+}

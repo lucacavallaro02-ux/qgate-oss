@@ -1,0 +1,22 @@
+{
+  "name": "@qgate/protocol",
+  "version": "0.1.0",
+  "description": "qGATE wire protocol: stateless proof-of-work challenges and post-quantum (ML-DSA-65) signed pass tokens.",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
+  },
+  "license": "UNLICENSED"
+}

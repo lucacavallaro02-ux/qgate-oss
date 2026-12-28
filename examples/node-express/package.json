@@ -1,0 +1,17 @@
+{
+  "name": "qgate-example-express",
+  "private": true,
+  "type": "module",
+  "description": "Login form with reCAPTCHA v2 (Google's public test keys) plus qGATE, verified together on the server.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "qgate": "file:../../packages/server"
+  },
+  "license": "Apache-2.0"
+}

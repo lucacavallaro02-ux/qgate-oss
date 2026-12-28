@@ -1,0 +1,8 @@
+.env.qgate
+node_modules/
+.next/
+next-env.d.ts
+__pycache__/
+.venv/
+nextjs/public/qgate/
+.env.local

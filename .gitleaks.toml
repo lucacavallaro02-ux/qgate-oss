@@ -1,0 +1,38 @@
+title = "qGATE gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "qgate-secret-key"
+description = "qGATE customer secret key"
+regex = '''qgsk_[A-Za-z0-9_-]{40,}'''
+keywords = ["qgsk_"]
+
+[[rules]]
+id = "qgate-env-key"
+description = "qGATE v1 HMAC/signing/session secret assigned in a file"
+regex = '''(?i)(QGATE_HMAC_KEY|QGATE_SIGNING_KEYS|SESSION_SECRET)\s*[=:]\s*["']?[A-Za-z0-9_\-\[\{"]{20,}'''
+keywords = ["qgate_hmac_key", "qgate_signing_keys", "session_secret"]
+
+[[rules]]
+id = "qgate-v2-secret"
+description = "qGATE v2 adopter secret (npx qgate keygen prints 43 base64url chars)"
+regex = '''(?i)QGATE_(?:VERIFY_)?SECRET\s*[=:]\s*["'`]?([A-Za-z0-9_-]{43,})'''
+secretGroup = 1
+keywords = ["qgate_secret", "qgate_verify_secret"]
+
+[allowlist]
+description = "Documentation placeholders, test fixtures and published test keys"
+# qgpk_ site keys are PUBLIC by design (embedded in customers' HTML); never secrets.
+# 6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI / 6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe are Google's
+# publicly documented reCAPTCHA v2 TEST site key and secret (always pass, show a warning), used by the
+# examples: https://developers.google.com/recaptcha/docs/faq#id-like-to-run-automated-tests-with-recaptcha.-what-should-i-do
+# "AAAA..." (43 x A) is the published placeholder the library itself refuses (PUBLISHED_EXAMPLE_SECRETS).
+regexes = [
+  '''^qgpk_[A-Za-z0-9_-]+$''',
+  '''^6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI$''',
+  '''^6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe$''',
+  '''^A{43}$''',
+]
+paths = ['''\.env\.example$''', '''package-lock\.json$''']

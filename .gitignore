@@ -1,0 +1,15 @@
+node_modules/
+.next/
+dist/
+.vercel/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.tsbuildinfo
+test-results/
+playwright-report/
+apps/.web-preview-build/
+apps/site/public/widget/
+apps/site/out/

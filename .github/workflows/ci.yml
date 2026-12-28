@@ -1,0 +1,173 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, lint, format, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - name: Build static site
+        if: hashFiles('apps/site/package.json') != ''
+        run: npm run build --workspace apps/site
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          QGATE_BASE_PATH: /${{ github.event.repository.name }}
+          QGATE_SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
+      - name: CSP meta and external-origin check on the export (same step as the Pages deploy)
+        if: hashFiles('apps/site/package.json') != ''
+        working-directory: apps/site
+        run: node --test scripts/csp.test.mjs && node scripts/csp.mjs out --check
+        env:
+          QGATE_SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
+
+  e2e:
+    name: E2E (Playwright)
+    # The add-on flow next to reCAPTCHA: examples/node-express in Chromium with Google's real reCAPTCHA v2
+    # test widget. This is the project's one intended third-party fetch (www.google.com, www.gstatic.com),
+    # and it happens only here in CI, never on the website. Separate from `npm run check`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build the qgate package (the example installs it from packages/server)
+        run: npm run build --workspace packages/server
+      - name: Install the Express example
+        working-directory: examples/node-express
+        run: npm ci --ignore-scripts
+      - name: Install the E2E suite and Chromium
+        working-directory: examples/e2e
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Run the add-on E2E (reCAPTCHA test keys + qGATE)
+        working-directory: examples/e2e
+        run: npm test
+
+  site-e2e:
+    name: Site E2E (Playwright on the hardened static build)
+    # axe, CSP meta, zero external requests, RTL and the in-browser demo, served as GitHub Pages serves it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build and harden the static site
+        run: npm run build --workspace apps/site
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          QGATE_BASE_PATH: /qgate-oss
+          QGATE_SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
+      - name: Install Chromium
+        working-directory: apps/site
+        run: npx playwright install --with-deps chromium
+      - name: Run the site suite
+        working-directory: apps/site
+        run: npx playwright test --trace off
+        env:
+          QGATE_BASE_PATH: /qgate-oss
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: npm audit (production deps, high and critical fail)
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit (all deps, report only)
+        run: npm audit || true
+      - name: Lockfile must be in sync and signatures valid
+        run: |
+          npm ci --ignore-scripts
+          # npm 10 (bundled with Node 22) does not know the registry's newer attestation keys
+          # (EMISSINGSIGNATUREKEY); verify with a pinned current npm. The registry's attestations endpoint
+          # also intermittently returns a non-JSON body (FETCH_ERROR, or a bare "OK" that fails JSON parsing): retry
+          # those transport errors only.
+          # A real signature failure still fails the job.
+          for i in 1 2 3; do
+            if npx --yes npm@11.21.3 audit signatures 2>err.txt; then exit 0; fi
+            cat err.txt
+            grep -qE "FETCH_ERROR|invalid json|Unexpected token" err.txt || exit 1
+            sleep $((i * 10))
+          done
+          exit 1
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (checksum verified)
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$file" "$base/$file"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " ${file}\$" checksums.txt | sha256sum -c -
+          tar -xzf "$file" gitleaks
+      - name: Scan full history
+        run: ./gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+
+  semgrep:
+    name: Static analysis (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.188.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >
+          semgrep scan --error --metrics=off
+          --config p/javascript --config p/typescript --config p/react
+          --config p/secrets --config p/owasp-top-ten --config p/github-actions
+          --exclude node_modules --exclude '**/test/**' --exclude '**/e2e/**'

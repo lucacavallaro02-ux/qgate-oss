@@ -1,0 +1,36 @@
+{
+  "name": "@qgate/site",
+  "version": "2.0.0-beta.0",
+  "private": true,
+  "type": "module",
+  "description": "qGATE 2.0 public website: fully static (GitHub Pages), no accounts, no server.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "node scripts/copy-widget.mjs && next build && node scripts/csp.mjs out",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "harden:check": "node scripts/csp.mjs out --check"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@qgate/security": "*",
+    "next": "15.5.29",
+    "next-intl": "4.16.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@next/eslint-plugin-next": "15.5.29",
+    "@playwright/test": "1.65.2",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "qgate-example-nextjs",
+  "private": true,
+  "type": "module",
+  "description": "Next.js App Router: reCAPTCHA v2 (Google's public test keys) plus qGATE, verified together in a route handler.",
+  "scripts": {
+    "predev": "node scripts/copy-qgate.mjs",
+    "prebuild": "node scripts/copy-qgate.mjs",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "qgate": "file:../../packages/server",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.4",
+    "typescript": "6.0.3"
+  },
+  "license": "Apache-2.0"
+}
