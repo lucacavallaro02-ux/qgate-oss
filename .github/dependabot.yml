@@ -8,13 +8,48 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
+    # Major upgrades that need real migration work are done by hand, not by Dependabot.
+    # Security updates still come through for every package (ignore rules don't block them).
+    ignore:
+      # typescript-eslint supports TypeScript < 7 only; the root stays on 6.x, apps/site on 5.x (Next).
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Next 16 is a migration (apps/site); upgrade next and its ESLint plugin together, by hand.
+      - dependency-name: next
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@next/eslint-plugin-next"
+        update-types: ["version-update:semver-major"]
+      # Types follow the Node runtime we support (Node 22 LTS, see .nvmrc), not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # 0.x: a minor is a breaking release of the post-quantum library; migrated by hand with tests.
+      - dependency-name: "@noble/post-quantum"
+        update-types: ["version-update:semver-minor"]
     groups:
+      # React and its types must move together, or the types disagree (TS2322 in apps/site).
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
       dev-tooling:
         dependency-type: development
         update-types: [minor, patch]
+        exclude-patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+  # The examples have their own lockfiles; adopters copy them, so keep them current too.
+  - package-ecosystem: npm
+    directories: ["/examples/node-express", "/examples/e2e"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      examples:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      # init and analyze come from the same repository and must stay on the same version.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
