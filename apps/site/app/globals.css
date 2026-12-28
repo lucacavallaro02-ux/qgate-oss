@@ -22,7 +22,9 @@
   --font-sans:
     var(--font-geist), var(--font-script, ui-sans-serif), system-ui, -apple-system, "Segoe UI", "PingFang SC",
     "Hiragino Sans", "Microsoft YaHei", "Noto Sans", sans-serif;
-  --font-display: var(--font-serif), var(--font-script, ui-serif), Georgia, "Songti SC", "Yu Mincho", serif;
+  --font-display:
+    var(--font-heading), var(--font-script, ui-sans-serif), system-ui, -apple-system, "PingFang SC", "Hiragino Sans",
+    sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   --radius-card: 1.25rem;
@@ -114,7 +116,10 @@
     outline-offset: 3px;
     border-radius: 0.5rem;
   }
-  /* Scripts without a matching display serif keep the system face but the same weight scale. */
+  .font-display {
+    font-weight: 500;
+  }
+  /* Scripts without a matching display face keep the system face but the same weight scale. */
   :lang(zh) .font-display,
   :lang(ja) .font-display,
   :lang(hi) .font-display,

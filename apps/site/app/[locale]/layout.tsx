@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
 import { LOCALES, LOCALE_TAGS, dirFor, isLocale, type Locale } from "@/i18n/config";
-import { arabic, devanagari, geist, geistMono, serif } from "@/lib/fonts";
+import { arabic, devanagari, geist, geistMono, display } from "@/lib/fonts";
 import { BASE_PATH } from "@/lib/site";
 import { SITE_URL } from "@/lib/site-url";
 import "../globals.css";
@@ -63,7 +63,7 @@ export default async function LocaleLayout({
     <html
       lang={LOCALE_TAGS[locale]}
       dir={dirFor(locale)}
-      className={`${geist.variable} ${geistMono.variable} ${serif.variable} ${scriptFont(locale)}`}
+      className={`${geist.variable} ${geistMono.variable} ${display.variable} ${scriptFont(locale)}`}
     >
       <body>
         <a href="#main" className="skip-link">

@@ -45,7 +45,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
             </p>
             <h1
               id="hero-title"
-              className="enter mt-6 font-display text-[clamp(2.6rem,5.4vw,4.75rem)] font-normal leading-[1.02] tracking-[-0.025em]"
+              className="enter mt-6 font-display text-[clamp(2.6rem,5.4vw,4.75rem)] font-medium leading-[1.02] tracking-[-0.025em]"
               style={{ ["--i" as string]: 1 }}
             >
               {t.hero("title")}
