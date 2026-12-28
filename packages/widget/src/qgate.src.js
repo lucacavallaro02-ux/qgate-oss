@@ -1,4 +1,4 @@
-/* global qgateCore, qgateMemory -- defined in core.js and memory.js, concatenated by build.mjs */
+/* global qgateCore -- defined in core.js, concatenated by build.mjs */
 // qgate.js: runs next to the reCAPTCHA a form already has. It never reads, wraps or replaces
 // the reCAPTCHA global, its callbacks or its response field, never calls preventDefault and never
 // re-submits. It only writes <input type="hidden" name="qgate-response"> into the form.
@@ -11,7 +11,6 @@
   var FIELD = "qgate-response";
   var REFRESH_BEFORE_MS = 15000;
   var core = qgateCore();
-  var memory = qgateMemory(core);
   var script = document.currentScript;
 
   function attr(name) {
@@ -83,7 +82,7 @@
       w.onmessage = function (e) {
         w.terminate();
         var m = e.data || {};
-        if (m.type === "solved" && typeof m.n === "number") resolve({ n: m.n, w: m.w });
+        if (m.type === "solved" && typeof m.n === "number") resolve(m.n);
         else reject(new Error("worker failed"));
       };
       w.onerror = function (e) {
@@ -100,26 +99,15 @@
     return new Promise(function (resolve, reject) {
       var d = core.difficultyOf(challenge);
       if (d < 0) return reject(new Error("bad challenge"));
-      function gate(prefix, w) {
-        var search = core.searcher(prefix);
-        var from = 0;
-        (function step() {
-          var n = search(d, from, 4000);
-          from += 4000;
-          if (n >= 0) return resolve({ n: n, w: w });
-          if (from > 1e9) return reject(new Error("no solution"));
-          setTimeout(step, 0);
-        })();
-      }
-      var work = core.memoryOf(challenge);
-      if (!work) return gate(challenge);
-      // One scrypt evaluation per slice: the shortest step there is, tens of ms on a desktop.
-      (function next(w) {
-        if (memory.check(challenge, work, w)) return gate(challenge + ":" + w, w);
-        setTimeout(function () {
-          next(w + 1);
-        }, 0);
-      })(0);
+      var search = core.searcher(challenge);
+      var from = 0;
+      (function step() {
+        var n = search(d, from, 4000);
+        from += 4000;
+        if (n >= 0) return resolve(n);
+        if (from > 1e9) return reject(new Error("no solution"));
+        setTimeout(step, 0);
+      })();
     });
   }
 
@@ -218,21 +206,15 @@
         if (!c || typeof c.challenge !== "string") throw new Error("bad-challenge");
         var ttlMs = Math.max(30000, ((c.expiresAt || 0) - Math.floor(Date.now() / 1000)) * 1000);
         var localExpiry = Date.now() + Math.min(ttlMs, 600000);
-        return solve(c.challenge).then(function (r) {
-          var payload = { c: c.challenge, n: String(r.n), s: signals() };
-          if (r.w !== undefined) payload.w = String(r.w);
+        return solve(c.challenge).then(function (n) {
+          var payload = { c: c.challenge, n: String(n), s: signals() };
           if (!answerUrl) return { value: b64urlOf(JSON.stringify(payload)), expiresAt: localExpiry };
           // Token mode: exchange the solution for an ML-DSA-65 pass token on the same origin.
           return getJson(answerUrl, {
             method: "POST",
             credentials: "same-origin",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              challenge: payload.c,
-              nonce: payload.n,
-              memoryNonce: payload.w,
-              signals: payload.s,
-            }),
+            body: JSON.stringify({ challenge: payload.c, nonce: payload.n, signals: payload.s }),
           }).then(function (a) {
             if (!a || typeof a.token !== "string") throw new Error("bad-answer");
             return { value: a.token, expiresAt: localExpiry };

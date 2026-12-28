@@ -6,11 +6,9 @@ import {
   fromB64url,
   issueChallenge,
   issuePassToken,
-  MEMORY_LIMITS,
   verifyPassToken,
   verifySolution,
   type ChallengePayload,
-  type MemoryWork,
   type SigningKey,
   type VerifySolutionResult,
 } from "@qgate/protocol";
@@ -26,7 +24,6 @@ import {
   readJsonBody,
   requestHostname,
 } from "./http.ts";
-import { verifyMemoryWork } from "./memory.ts";
 import { computeScore, MIN_SCORE } from "./score.ts";
 import { memoryStore, type Store } from "./store.ts";
 import { verifyRecaptcha, type RecaptchaResult } from "./recaptcha.ts";
@@ -69,12 +66,6 @@ export interface QgateOptions {
   store?: Store;
   /** Base difficulty in leading zero bits, 12..22. Default 18 (docs/BENCHMARKS.md). Rises per IP under load. */
   difficulty?: number;
-  /**
-   * EXPERIMENTAL, off by default: memory-hard work (scrypt, 2^logN KiB, `bits` leading zero bits, so 2^bits
-   * evaluations on average) on top of `difficulty`. logN 10..17, bits 0..8. Every verification costs the
-   * server one evaluation: read docs/MEMORY_HARD.md first.
-   */
-  memory?: { logN: number; bits: number };
   /** Challenge lifetime in seconds, 30..600. Default 120. */
   challengeTtl?: number;
   /** Implied hashes per second above which the score drops (native/GPU solver). */
@@ -162,19 +153,6 @@ export function createQgate(options: QgateOptions) {
   const difficulty = options.difficulty ?? 18;
   if (!Number.isInteger(difficulty) || difficulty < 12 || difficulty > 22)
     throw new QgateConfigError("qgate: difficulty must be an integer in 12..22");
-  const memory = options.memory;
-  if (
-    memory &&
-    !(
-      Number.isInteger(memory.logN) &&
-      memory.logN >= MEMORY_LIMITS.minLogN &&
-      memory.logN <= MEMORY_LIMITS.maxLogN &&
-      Number.isInteger(memory.bits) &&
-      memory.bits >= 0 &&
-      memory.bits <= MEMORY_LIMITS.maxBits - MAX_MEMORY_BUMP
-    )
-  )
-    throw new QgateConfigError("qgate: memory must be { logN: 10..17, bits: 0..8 }");
   const ttl = options.challengeTtl ?? 120;
   if (!Number.isInteger(ttl) || ttl < 30 || ttl > 600)
     throw new QgateConfigError("qgate: challengeTtl must be 30..600 s");
@@ -199,8 +177,8 @@ export function createQgate(options: QgateOptions) {
     (signingKeys ?? []).map((k) => [k.kid, k.publicKey]),
   );
 
-  /** Per-IP limit and extra difficulty bits. Without a client IP nothing is shared: no limit, no bump (S2). */
-  async function loadBits(ip: string | null): Promise<number> {
+  /** Per-IP limit and difficulty. Without a client IP nothing is shared: no limit, no bump (S2). */
+  async function difficultyFor(ip: string | null): Promise<number> {
     if (ip === null) {
       if (!warnedNoIp) {
         warnedNoIp = true;
@@ -208,11 +186,15 @@ export function createQgate(options: QgateOptions) {
           "qgate: no client IP for the challenge endpoint, so per-IP rate limits are off. Pass { ip } as the second argument, or set trustProxy behind a proxy.",
         );
       }
-      return 0;
+      return difficulty;
     }
     const n = await store.hit(hashKey(`r:${Math.floor(now() / 60_000)}:`, ipBucket(ip)), 120);
     if (n > HARD_LIMIT_PER_MINUTE) throw new HttpFailure(429, "rate-limited");
-    return (n > 30 ? 2 : 0) + (n > 120 ? 2 : 0) + (n > 600 ? 2 : 0);
+    let d = difficulty;
+    if (n > 30) d += 2;
+    if (n > 120) d += 2;
+    if (n > 600) d += 2;
+    return Math.min(d, 24);
   }
 
   /** GET {endpoint}?action=login -> { challenge, difficulty, expiresAt }. */
@@ -224,13 +206,7 @@ export function createQgate(options: QgateOptions) {
       const actionParam = new URL(req.url).searchParams.get("action");
       const action = actionParam === null || actionParam === "" ? DEFAULT_ACTION : actionParam;
       if (!ACTION_RE.test(action)) throw new HttpFailure(400, "bad-request");
-      const extra = await loadBits(clientIp(req.headers, trustProxy, ctx.ip));
-      // In memory mode the load raises the scrypt work (free to verify) and leaves the hash gate alone.
-      const d = memory ? difficulty : Math.min(difficulty + extra, 24);
-      const m: MemoryWork | undefined = memory && {
-        ln: memory.logN,
-        k: memory.bits + Math.min(extra, MAX_MEMORY_BUMP),
-      };
+      const d = await difficultyFor(clientIp(req.headers, trustProxy, ctx.ip));
       const t = now();
       const { challenge, payload } = issueChallenge({
         hmacKey: keys[0] as Uint8Array,
@@ -241,7 +217,6 @@ export function createQgate(options: QgateOptions) {
         now: Math.floor(t / 1000),
         nowMs: t,
         action,
-        ...(m ? { memory: m } : {}),
       });
       return jsonResponse({ challenge, difficulty: d, expiresAt: payload.exp });
     } catch (e) {
@@ -251,14 +226,13 @@ export function createQgate(options: QgateOptions) {
   }
 
   /** MAC first (with each secret, for rotation), then schema, hostname allow-list and work. */
-  function checkSolution(challenge: string, nonce: string, memoryNonce?: string): VerifySolutionResult {
+  function checkSolution(challenge: string, nonce: string): VerifySolutionResult {
     let last: VerifySolutionResult = { ok: false, error: "bad-signature" };
     for (const hmacKey of keys) {
       last = verifySolution({
         hmacKey,
         challenge,
         nonce,
-        memoryNonce,
         expectedSiteKey: SITE,
         expectedHostname: (h) => hostnameAllowed(hostnames, h),
         now: Math.floor(now() / 1000),
@@ -268,23 +242,16 @@ export function createQgate(options: QgateOptions) {
     return last;
   }
 
-  /** After the challenge is claimed, so each challenge buys at most one scrypt evaluation. */
-  async function memoryWorkOk(p: ChallengePayload, challenge: string, memoryNonce?: string): Promise<boolean> {
-    if (p.m === undefined) return true;
-    return memoryNonce !== undefined && (await verifyMemoryWork(p.m, challenge, memoryNonce));
-  }
-
   function scoreOf(payload: ChallengePayload, nonce: string, signals: unknown): number {
     const issuedMs = payload.ims ?? payload.iat * 1000;
     return computeScore({ signals, nonce: Number(nonce), elapsedMs: now() - issuedMs, maxHashRate, minHumanMs }).score;
   }
 
-  function decodeResponse(response: string): { c: string; n: string; w?: string; s: unknown } | null {
+  function decodeResponse(response: string): { c: string; n: string; s: unknown } | null {
     try {
       const o = parseJsonObject(new TextDecoder("utf-8", { fatal: true }).decode(fromB64url(response)));
       if (typeof o.c !== "string" || typeof o.n !== "string" || !/^[0-9]{1,16}$/.test(o.n)) return null;
-      if (o.w !== undefined && typeof o.w !== "string") return null;
-      return { c: o.c, n: o.n, w: o.w, s: o.s };
+      return { c: o.c, n: o.n, s: o.s };
     } catch {
       return null;
     }
@@ -308,7 +275,7 @@ export function createQgate(options: QgateOptions) {
     if (typeof response !== "string" || response.length > 4096) return fail("invalid-input-response");
     const r = decodeResponse(response);
     if (!r) return fail("invalid-input-response");
-    const v = checkSolution(r.c, r.n, r.w);
+    const v = checkSolution(r.c, r.n);
     if (!v.ok) return fail(SOLUTION_ERRORS[v.error] ?? "invalid-input-response");
     const p = v.payload;
     const action = p.act ?? DEFAULT_ACTION;
@@ -317,7 +284,6 @@ export function createQgate(options: QgateOptions) {
     // Consume only after every check passed, so garbage cannot fill the store; the key is a hash.
     if (!(await store.claim(hashKey("c:", p.cid), Math.max(1, p.exp - Math.floor(now() / 1000) + 5))))
       return fail("timeout-or-duplicate", base);
-    if (!(await memoryWorkOk(p, r.c, r.w))) return fail("insufficient-work", base);
     return { success: true, score: scoreOf(p, r.n, r.s), ...base, "error-codes": [] };
   }
 
@@ -381,9 +347,7 @@ export function createQgate(options: QgateOptions) {
       const body = await readJsonBody(req);
       if (typeof body.challenge !== "string" || typeof body.nonce !== "string" || !/^[0-9]{1,16}$/.test(body.nonce))
         throw new HttpFailure(400, "bad-request");
-      const w = body.memoryNonce;
-      if (w !== undefined && typeof w !== "string") throw new HttpFailure(400, "bad-request");
-      const v = checkSolution(body.challenge, body.nonce, w);
+      const v = checkSolution(body.challenge, body.nonce);
       if (!v.ok) {
         const code =
           v.error === "expired"
@@ -399,7 +363,6 @@ export function createQgate(options: QgateOptions) {
       if (p.hn !== hostname) throw new HttpFailure(403, "hostname-mismatch");
       if (!(await store.claim(hashKey("c:", p.cid), Math.max(1, p.exp - Math.floor(now() / 1000) + 5))))
         throw new HttpFailure(400, "duplicate-challenge");
-      if (!(await memoryWorkOk(p, body.challenge, w))) throw new HttpFailure(400, "insufficient-work");
       const t = Math.floor(now() / 1000);
       const token = issuePassToken({
         key: signingKeys[0] as SigningKey,
@@ -475,7 +438,5 @@ export function createTokenVerifier(opts: {
 
 /** Requests per IP per minute beyond which the endpoints answer 429. */
 export const HARD_LIMIT_PER_MINUTE = 1200;
-/** Most extra bits the per-IP load adds to the memory work (16x). */
-const MAX_MEMORY_BUMP = 4;
 /** Default implied-hash-rate cap (H/s): see docs/BENCHMARKS.md for how it was set. */
 export const DEFAULT_MAX_HASH_RATE = 20_000_000;

@@ -1,6 +1,6 @@
 // Builds the two browser files shipped in the qgate package (packages/server/browser/):
-//   qgate.js         = core + memory + qgate.src.js, wrapped so the only global is window.qgate
-//   qgate-worker.js  = core + memory + worker.src.js
+//   qgate.js         = core + qgate.src.js, wrapped so the only global is window.qgate
+//   qgate-worker.js  = core + worker.src.js
 // Deterministic (no timestamps, no paths, no source maps) so release SRI hashes are reproducible.
 // Run: node packages/widget/build.mjs        Check only: node packages/widget/build.mjs --check
 import { createHash } from "node:crypto";
@@ -18,8 +18,7 @@ const read = (f) =>
     .split("\n")
     // Lint directives for the separate source files; meaningless once concatenated.
     .filter(
-      (l) =>
-        !/^\s*(\/\* global qgateCore[^*]*|\/\/ eslint-disable-next-line @typescript-eslint\/no-unused-vars)/.test(l),
+      (l) => !/^\s*(\/\* global qgateCore|\/\/ eslint-disable-next-line @typescript-eslint\/no-unused-vars)/.test(l),
     )
     .join("\n")
     .trimEnd();
@@ -31,10 +30,8 @@ const wrap = (body) => `(function () {\n"use strict";\n${body}\n})();\n`;
 const fmt = async (code) =>
   prettier.format(code, { ...(await prettier.resolveConfig(new URL("qgate.js", out).pathname)), parser: "babel" });
 const files = {
-  "qgate.js": await fmt(header("qgate.js") + wrap(`${read("core.js")}\n${read("memory.js")}\n${read("qgate.src.js")}`)),
-  "qgate-worker.js": await fmt(
-    header("qgate-worker.js") + wrap(`${read("core.js")}\n${read("memory.js")}\n${read("worker.src.js")}`),
-  ),
+  "qgate.js": await fmt(header("qgate.js") + wrap(`${read("core.js")}\n${read("qgate.src.js")}`)),
+  "qgate-worker.js": await fmt(header("qgate-worker.js") + wrap(`${read("core.js")}\n${read("worker.src.js")}`)),
 };
 
 const check = process.argv.includes("--check");
