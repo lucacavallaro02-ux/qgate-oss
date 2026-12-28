@@ -14,7 +14,7 @@
     "harden:check": "node scripts/csp.mjs out --check"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.1",
     "@qgate/security": "*",
     "next": "15.5.29",
     "next-intl": "4.17.4",
