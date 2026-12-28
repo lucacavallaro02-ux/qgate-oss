@@ -43,7 +43,7 @@
   "devDependencies": {
     "@qgate/protocol": "*",
     "@types/pg": "8.23.1",
-    "ioredis": "6.1.1",
+    "ioredis": "6.2.0",
     "pg": "8.23.1"
   },
   "peerDependencies": {
