@@ -6,15 +6,17 @@ export const JSON_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
 };
 
-export function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
+export function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 }
 
 export class HttpFailure extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string) {
+  headers: Record<string, string>;
+  constructor(status: number, code: string, headers: Record<string, string> = {}) {
     super(code);
+    this.headers = headers;
     this.status = status;
     this.code = code;
   }
@@ -100,6 +102,12 @@ export function ipBucket(ip: string): string {
     .slice(0, 4)
     .map((x) => (x || "0").toLowerCase().replace(/^0+(?=.)/, ""))
     .join(":")}::/64`;
+}
+
+/** The network an address belongs to: IPv4 /24, IPv6 /48 (what one customer or host usually rents). */
+export function networkBucket(ip: string): string {
+  const b = ipBucket(ip);
+  return b.includes(":") ? `${b.split(":").slice(0, 3).join(":")}::/48` : `${b.split(".").slice(0, 3).join(".")}.0/24`;
 }
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);

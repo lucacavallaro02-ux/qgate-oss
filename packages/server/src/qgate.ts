@@ -24,6 +24,7 @@ import {
   readJsonBody,
   requestHostname,
 } from "./http.ts";
+import { createEscalation, type EscalationOptions, type Work } from "./escalation.ts";
 import { computeScore, MIN_SCORE } from "./score.ts";
 import { memoryStore, type Store } from "./store.ts";
 import { verifyRecaptcha, type RecaptchaResult } from "./recaptcha.ts";
@@ -66,6 +67,11 @@ export interface QgateOptions {
   store?: Store;
   /** Base difficulty in leading zero bits, 12..22. Default 18 (docs/BENCHMARKS.md). Rises per IP under load. */
   difficulty?: number;
+  /**
+   * EXPERIMENTAL, off by default: work that keeps doubling for the same address, network or device over an
+   * hour, instead of the per-minute limits. Read docs/ESCALATION.md first.
+   */
+  escalation?: EscalationOptions;
   /** Challenge lifetime in seconds, 30..600. Default 120. */
   challengeTtl?: number;
   /** Implied hashes per second above which the score drops (native/GPU solver). */
@@ -171,6 +177,9 @@ export function createQgate(options: QgateOptions) {
     );
   const store = options.store ?? memoryStore();
   const now = options.now ?? Date.now;
+  const escalation = options.escalation
+    ? createEscalation(options.escalation, { difficulty, ttl, keys, store, now })
+    : null;
   const signingKeys: SigningKey[] | null = options.tokens ? parseSigningKeys(options.tokens.signingKeys) : null;
   const tokenTtl = options.tokens?.ttl ?? 120;
   const ownPublicKeys: Record<string, Uint8Array> = Object.fromEntries(
@@ -178,7 +187,7 @@ export function createQgate(options: QgateOptions) {
   );
 
   /** Per-IP limit and difficulty. Without a client IP nothing is shared: no limit, no bump (S2). */
-  async function difficultyFor(ip: string | null): Promise<number> {
+  async function workFor(ip: string | null, headers: Headers): Promise<Work> {
     if (ip === null) {
       if (!warnedNoIp) {
         warnedNoIp = true;
@@ -186,15 +195,16 @@ export function createQgate(options: QgateOptions) {
           "qgate: no client IP for the challenge endpoint, so per-IP rate limits are off. Pass { ip } as the second argument, or set trustProxy behind a proxy.",
         );
       }
-      return difficulty;
+      return { difficulty, ttl };
     }
+    if (escalation) return escalation.workFor(ip, headers);
     const n = await store.hit(hashKey(`r:${Math.floor(now() / 60_000)}:`, ipBucket(ip)), 120);
     if (n > HARD_LIMIT_PER_MINUTE) throw new HttpFailure(429, "rate-limited");
     let d = difficulty;
     if (n > 30) d += 2;
     if (n > 120) d += 2;
     if (n > 600) d += 2;
-    return Math.min(d, 24);
+    return { difficulty: Math.min(d, 24), ttl };
   }
 
   /** GET {endpoint}?action=login -> { challenge, difficulty, expiresAt }. */
@@ -206,21 +216,25 @@ export function createQgate(options: QgateOptions) {
       const actionParam = new URL(req.url).searchParams.get("action");
       const action = actionParam === null || actionParam === "" ? DEFAULT_ACTION : actionParam;
       if (!ACTION_RE.test(action)) throw new HttpFailure(400, "bad-request");
-      const d = await difficultyFor(clientIp(req.headers, trustProxy, ctx.ip));
+      const work = await workFor(clientIp(req.headers, trustProxy, ctx.ip), req.headers);
       const t = now();
       const { challenge, payload } = issueChallenge({
         hmacKey: keys[0] as Uint8Array,
         siteKey: SITE,
         hostname,
-        difficulty: d,
-        ttlSeconds: ttl,
+        difficulty: work.difficulty,
+        ttlSeconds: work.ttl,
         now: Math.floor(t / 1000),
         nowMs: t,
         action,
       });
-      return jsonResponse({ challenge, difficulty: d, expiresAt: payload.exp });
+      return jsonResponse(
+        { challenge, difficulty: work.difficulty, expiresAt: payload.exp },
+        200,
+        work.cookie ? { "set-cookie": work.cookie } : {},
+      );
     } catch (e) {
-      if (e instanceof HttpFailure) return jsonResponse({ error: e.code }, e.status);
+      if (e instanceof HttpFailure) return jsonResponse({ error: e.code }, e.status, e.headers);
       throw e;
     }
   }
@@ -284,7 +298,9 @@ export function createQgate(options: QgateOptions) {
     // Consume only after every check passed, so garbage cannot fill the store; the key is a hash.
     if (!(await store.claim(hashKey("c:", p.cid), Math.max(1, p.exp - Math.floor(now() / 1000) + 5))))
       return fail("timeout-or-duplicate", base);
-    return { success: true, score: scoreOf(p, r.n, r.s), ...base, "error-codes": [] };
+    const score = scoreOf(p, r.n, r.s);
+    if (score < 0.5 && opts.ip) await escalation?.strike(opts.ip);
+    return { success: true, score, ...base, "error-codes": [] };
   }
 
   /** The "extension" path: Google's siteverify and qGATE in one call. Success only if both pass. */
@@ -326,6 +342,9 @@ export function createQgate(options: QgateOptions) {
         gOk = false;
       if (!gOk) {
         ok = false;
+        // Not for an expired or missing answer (people do that) nor for a wrong secret (our fault).
+        const rejected = g?.success === true || g?.["error-codes"]?.includes("invalid-input-response");
+        if (rejected && input.remoteip) await escalation?.strike(input.remoteip);
         errors.push("recaptcha-failed");
       }
     }
