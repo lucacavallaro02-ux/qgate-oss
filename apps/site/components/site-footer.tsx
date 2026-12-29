@@ -71,14 +71,16 @@ export async function SiteFooter() {
           </nav>
         ))}
       </div>
-      <div className="wrap flex flex-col gap-2 border-t border-line py-6 text-xs text-muted sm:flex-row sm:justify-between sm:gap-8">
-        <div className="space-y-1">
-          <p>{t("rights", { year: new Date().getFullYear() })}</p>
-          <p>{t("disclaimer")}</p>
+      <div className="wrap">
+        <div className="flex flex-col gap-2 border-t border-line py-6 text-xs text-muted sm:flex-row sm:justify-between sm:gap-8">
+          <div className="space-y-1">
+            <p>{t("rights", { year: new Date().getFullYear() })}</p>
+            <p>{t("disclaimer")}</p>
+          </div>
+          <p className="shrink-0" translate="no">
+            ML-DSA-65 · FIPS 204
+          </p>
         </div>
-        <p className="shrink-0" translate="no">
-          ML-DSA-65 · FIPS 204
-        </p>
       </div>
     </footer>
   );

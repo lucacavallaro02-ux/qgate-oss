@@ -65,7 +65,7 @@ export function SiteHeader() {
     >
       <div className="wrap flex h-[4.25rem] items-center justify-between gap-3">
         <div className="flex items-center gap-10">
-          <Link href="/" aria-label={t("home")} className="rounded-lg">
+          <Link href="/" aria-label={t("home")} className="inline-flex min-h-11 items-center rounded-lg">
             <Logo />
           </Link>
           <nav aria-label={t("product")} className="hidden md:block">

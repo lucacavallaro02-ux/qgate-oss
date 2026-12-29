@@ -173,12 +173,15 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
               {t.pq("title")}
             </h2>
             <p className="mt-6 max-w-2xl text-lg leading-relaxed text-paper/80">{t.pq("body")}</p>
-            <dl className="mt-12 grid grid-cols-2 gap-x-6 gap-y-8 border-t border-white/15 pt-8 sm:grid-cols-4">
+            <dl className="mt-12 grid grid-cols-2 gap-x-6 gap-y-8 border-t border-white/15 pt-8 sm:grid-cols-4 lg:grid-cols-2">
               {[1, 2, 3, 4].map((n) => (
                 <div key={n}>
                   <dt className="sr-only">{t.pq(`stat${n}Label` as "stat1Label")}</dt>
                   <dd>
-                    <span className="block font-display text-3xl text-paper" translate="no">
+                    <span
+                      className="block whitespace-nowrap font-display text-2xl text-paper lg:text-3xl"
+                      translate="no"
+                    >
                       {t.pq(`stat${n}` as "stat1")}
                     </span>
                     <span className="mt-1 block text-sm text-paper/65" aria-hidden="true">
@@ -296,7 +299,7 @@ export default async function Home({ params }: { params: Promise<{ locale: strin
       </section>
 
       {/* CLOSE */}
-      <section className="px-3 pb-3 sm:px-5 sm:pb-5" aria-labelledby="cta-title">
+      <section className="wrap pb-16 sm:pb-24" aria-labelledby="cta-title">
         <div className="relative overflow-hidden rounded-[2rem] bg-navy px-6 py-24 text-center text-paper sm:py-32">
           <div
             className="pointer-events-none absolute inset-0 bg-[radial-gradient(40rem_24rem_at_50%_120%,rgba(224,138,92,0.35),transparent_70%)]"
@@ -336,18 +339,20 @@ function CodeAdd({ kept, added }: { kept: string; added: string }) {
         tabIndex={0}
         role="region"
         aria-label={`${kept} + ${added}`}
-        className="overflow-x-auto rounded-b-[1.5rem] p-5 font-mono leading-7 sm:p-6"
+        className="overflow-x-auto whitespace-pre-wrap break-words rounded-b-[1.5rem] p-5 font-mono leading-7 sm:p-6"
       >
         <code>
           {RECAPTCHA_LINES.map((line, i) => (
             <span key={i} className="block">
-              <span className="block text-white/65">
+              <span className="block ps-[2ch] -indent-[2ch] text-white/65">
                 <span className="select-none text-white/40">{"  "}</span>
                 {line}
               </span>
-              <span className="block text-white/90">
+              <span className="block ps-[2ch] -indent-[2ch] text-white/90">
                 <span className="select-none text-[#8fd6bd]">+ </span>
-                <span className="rounded bg-[#e08a5c]/20 px-0.5 text-[#f0b48f]">{QGATE_LINES[i]}</span>
+                <span className="rounded bg-[#e08a5c]/20 px-0.5 text-[#f0b48f] [box-decoration-break:clone]">
+                  {QGATE_LINES[i]}
+                </span>
               </span>
             </span>
           ))}

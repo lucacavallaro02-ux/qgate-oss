@@ -19,7 +19,7 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
           /* clipboard blocked: the value stays selectable */
         }
       }}
-      className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-navy transition-colors hover:bg-sand"
+      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-navy transition-colors hover:bg-sand"
       aria-label={label ? `${t("copy")}: ${label}` : t("copy")}
     >
       {done ? <IconCheck className="h-4 w-4 text-ok" /> : <IconCopy className="h-4 w-4" />}
