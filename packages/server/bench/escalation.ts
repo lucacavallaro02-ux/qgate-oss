@@ -1,11 +1,10 @@
-// Simulates farms and real people against the experimental escalation (docs/ESCALATION.md), through the
+// Simulates farms and real people against the escalation option (docs/ESCALATION.md), through the
 // real challenge handler with a fake clock. Nothing is solved: the work is read from each answer.
 // Run: node packages/server/bench/escalation.ts
 import { createQgate, memoryStore, type QgateOptions } from "../src/index.ts";
 import { generateSecret } from "../src/keys.ts";
 
 const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 /** Measured 2026-12-28 in Chromium on a desktop-class core, d = 18: 115 ms on average. */
 const BROWSER_HASHES_PER_SECOND = 2 ** 18 / 0.115;
 const print = (line: string) => process.stdout.write(`${line}\n`);
@@ -17,34 +16,24 @@ function site(escalation: Escalation) {
   const now = () => clock.t;
   const store = memoryStore({ now, maxCounters: 1_000_000 });
   const q = createQgate({ secret: generateSecret(), hostnames: ["example.com"], store, now, escalation });
-  /** Asks for one challenge: its difficulty, or null when refused, and the device cookie if one was set. */
-  const ask = async (ip: string, cookie?: string) => {
-    const headers = new Headers({ host: "example.com" });
-    if (cookie) headers.set("cookie", cookie);
+  /** Asks for one challenge: its difficulty, or null when refused. */
+  const ask = async (ip: string) => {
+    const headers = { host: "example.com" };
     const r = await q.challengeHandler(new Request("https://example.com/qgate/challenge", { headers }), { ip });
-    const body = (await r.json()) as { difficulty?: number };
-    return { d: body.difficulty ?? null, cookie: r.headers.get("set-cookie")?.split(";")[0] };
+    return ((await r.json()) as { difficulty?: number }).difficulty ?? null;
   };
   return { clock, ask };
 }
 
 const OFF: Escalation = undefined;
 const ON: Escalation = {};
-const DEVICES: Escalation = { devices: true };
-const otherAddress = (i: number) => `10.${Math.floor(i / 256)}.${i % 256}.1`;
 
-async function farm(name: string, escalation: Escalation, perHour: number, ip: (i: number) => string, stock = 0) {
+async function farm(name: string, escalation: Escalation, perHour: number, ip: (i: number) => string) {
   const s = site(escalation);
-  const cookies: string[] = [];
-  for (let i = 0; i < stock; i++) {
-    const c = (await s.ask(otherAddress(i))).cookie;
-    if (c) cookies.push(c);
-  }
-  s.clock.t += DAY;
   let granted = 0;
   let hashes = 0;
   for (let i = 0; i < perHour; i++) {
-    const { d } = await s.ask(ip(i), cookies[i % Math.max(1, cookies.length)]);
+    const d = await s.ask(ip(i));
     if (d !== null) {
       granted++;
       hashes += 2 ** d;
@@ -62,23 +51,17 @@ print("Farms: challenges granted in one hour");
 await farm("today, one address", OFF, 80_000, one);
 await farm("escalation, one address", ON, 80_000, one);
 await farm("escalation, 256 addresses of one /24", ON, 80_000, subnet);
-await farm("escalation + devices, one address, no cookies", DEVICES, 80_000, one);
-await farm("escalation + devices, one address, 5000 old cookies", DEVICES, 80_000, one, 5000);
 await farm("escalation, a new residential address every time", ON, 80_000, rotating);
 
-/** `share` of the people have a cookie from an earlier day. Each sends one form in the same hour. */
-async function people(name: string, escalation: Escalation, count: number, share: number, farmToo = false) {
+/** Each person sends one form in the same hour: one request each (see the widget tests). */
+async function people(name: string, escalation: Escalation, count: number, farmToo = false) {
   const s = site(escalation);
-  const cookies: (string | undefined)[] = [];
-  for (let i = 0; i < count; i++) cookies.push(i < count * share ? (await s.ask(otherAddress(i))).cookie : undefined);
-  s.clock.t += DAY;
   if (farmToo) for (let i = 0; i < 200; i++) await s.ask(one());
   let fast = 0;
   let slow = 0;
   let refused = 0;
   for (let i = 0; i < count; i++) {
-    // Known and new devices interleaved, deterministically.
-    const { d } = await s.ask(one(), cookies[(i * 7919) % count]);
+    const d = await s.ask(one());
     if (d === null) refused++;
     else if (2 ** d / BROWSER_HASHES_PER_SECOND <= 1) fast++;
     else slow++;
@@ -89,12 +72,10 @@ async function people(name: string, escalation: Escalation, count: number, share
 }
 
 print("\nPeople behind one shared address, one form each in the same hour (average wait on a desktop)");
-for (const n of [30, 100, 300, 1000]) {
-  await people(`${n} people, no device recognition`, ON, n, 0);
-  await people(`${n} people, devices, 60% seen before`, DEVICES, n, 0.6);
-}
-await people("30 people + a farm on the address, no devices", ON, 30, 0, true);
-await people("30 people + a farm on the address, 60% seen before", DEVICES, 30, 0.6, true);
+for (const n of [30, 50, 100, 300]) await people(`${n} people`, ON, n);
+await people("30 people + a farm on the address", ON, 30, true);
+await people("300 people, free: 150, step: 50", { free: 150, step: 50 }, 300);
+await farm("farm, one address, free: 150, step: 50", { free: 150, step: 50 }, 80_000, one);
 
 print("\nCost of 1,000 exercises like the one at each position in the hour (one address, defaults)");
 /** USD for 1,000 exercises: an RTX 4090 at $0.33/h, and the browser on a $0.0035/h cloud core. */

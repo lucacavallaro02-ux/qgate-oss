@@ -14,7 +14,9 @@ after(() => {
   for (const w of windows) w.close();
 });
 
-function page(body: string, scriptAttrs = 'data-endpoint="/qgate/challenge"') {
+type Handler = (req: Request) => Promise<Response>;
+
+function page(body: string, scriptAttrs = 'data-endpoint="/qgate/challenge"', handler?: Handler) {
   const server = createQgate({ secret: generateSecret(), hostnames: ["example.com"], difficulty: 12 });
   const calls: string[] = [];
   const grecaptcha = { render() {}, execute() {}, getResponse: () => "g" };
@@ -25,7 +27,7 @@ function page(body: string, scriptAttrs = 'data-endpoint="/qgate/challenge"') {
       Object.assign(w, { TextEncoder, grecaptcha });
       (w as unknown as { fetch: typeof fetch }).fetch = (async (url: string) => {
         calls.push(url);
-        return server.challengeHandler(
+        return (handler ?? server.challengeHandler)(
           new Request(url, { headers: { host: "example.com", "sec-fetch-site": "same-origin" } }),
         );
       }) as typeof fetch;
@@ -118,4 +120,47 @@ test("data-start=load solves immediately; the source has no eval, innerHTML or c
     ])
       assert.ok(!src.includes(bad), `${f} contains ${bad}`);
   }
+});
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+type Api = { qgate: { execute(): Promise<string> } };
+
+test("a submit that leaves the page asks for one challenge; one that stays gets a fresh value", async () => {
+  const { w, calls } = page(FORM);
+  const form = w.document.getElementById("f") as HTMLFormElement;
+  const q = (w as unknown as Api).qgate;
+  const first = await q.execute();
+  form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  await wait(500);
+  assert.equal(calls.length, 1, "the page may be about to go away");
+  assert.notEqual(await q.execute(), first, "a used value is never handed out again");
+  assert.equal(calls.length, 2);
+  const ready = until("qgate:ready", form);
+  form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  await ready;
+  assert.equal(calls.length, 3, "still open after a few seconds: renewed without being asked");
+});
+
+test("a page nobody touches for half an hour stops asking, until somebody is back", async () => {
+  const { w, calls } = page(FORM);
+  const timers: { run: () => void; ms: number }[] = [];
+  Object.assign(w, { setTimeout: (run: () => void, ms: number) => timers.push({ run, ms }) });
+  const now = w.Date.now;
+  await (w as unknown as Api).qgate.execute();
+  const renewal = timers.find((t) => t.ms > 60_000);
+  assert.ok(renewal);
+  w.Date.now = () => now() + 31 * 60_000;
+  renewal.run();
+  assert.equal(calls.length, 1);
+  w.document.dispatchEvent(new w.Event("pointermove", { bubbles: true }));
+  assert.equal(calls.length, 2);
+});
+
+test("a refused request reports when to come back", async () => {
+  const refuse: Handler = async () =>
+    new Response('{"error":"rate-limited"}', { status: 429, headers: { "retry-after": "90" } });
+  const { w } = page(FORM, 'data-endpoint="/qgate/challenge"', refuse);
+  const failed = until("qgate:error", w.document.getElementById("f") as HTMLFormElement);
+  await assert.rejects((w as unknown as Api).qgate.execute());
+  assert.deepEqual({ ...((await failed) as CustomEvent<object>).detail }, { code: "rate-limited", retryAfter: 90 });
 });

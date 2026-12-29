@@ -1,13 +1,16 @@
-# Escalating work for farms: prototype and result
+# Making farms pay: escalating work and limits
 
-**Status: experiment, off by default.** The goal is that a farm stops being profitable: the exercise keeps
-getting heavier for every address, network or device the system recognises as part of one.
+Two options of `createQgate`, both off by default:
 
-**Result.** It works against farms that reuse addresses or devices: one address goes from 72,000 passes an hour
-to 110. It does not work against a farm that takes a new residential address for every request: that one always
-looks like a first-time visitor, and no exercise a person can wait for makes it unprofitable.
+- **`escalation`**: the exercise keeps getting heavier for every address or network that keeps asking, then it is
+  refused. One address goes from 72,000 passes an hour to 110.
+- **`limits`**: how often the same e-mail, account or card may pass, whatever address it comes from. This is for
+  farms that take a new residential address for every request: to `escalation` those always look like first-time
+  visitors, and no exercise a person can wait for makes them unprofitable.
 
-## How it works
+Nothing is stored on the visitor's device: no cookies, no fingerprinting.
+
+## Escalation
 
 `createQgate({ escalation: {} })` replaces the per-minute limits. Defaults:
 
@@ -15,24 +18,40 @@ looks like a first-time visitor, and no exercise a person can wait for makes it 
 |---|---|---|---|
 | address (IPv4, IPv6 /64) | 30 | 10 requests | 110 |
 | network (IPv4 /24, IPv6 /48) | 120 | 40 | 440 |
-| known device (`devices: true`) | 30 | 10 | 110 |
-| address, known devices only | 240 | 80 | 880 |
-| network, known devices only | 960 | 320 | 3,520 |
 
 - The strictest count wins. Counts restart every hour (`windowSeconds`), not every minute.
 - A response that scores as automated, or a reCAPTCHA answer that Google rejects, counts as 20 more requests
   (two doublings) for that address, if the site passes the client IP. Expired or missing answers and
   configuration errors do not count.
 - The work stops doubling at 26 bits (about 29 s in a desktop browser). Beyond that the request is refused.
+- Clearing browser data resets nothing: a "new" device shares the count of its address.
+- Options: `free` (30), `step` (10), `maxDifficulty` (26, at most 28), `windowSeconds` (3600). A network gets four
+  times the allowance of an address.
+- Challenges live 10 minutes instead of 2, so that heavy ones can be solved and open pages ask less often.
 
-### Recognising devices without rewarding clean ones
+What uses the allowance: a form that is filled in and sent asks for one challenge. A page left open renews its value
+about every 10 minutes, and stops after half an hour without activity or when the tab is hidden. A form sent with
+JavaScript that stays on the page asks for a new one after each submit. A refused visitor's form gets the event
+`qgate:error` with `detail.code` `"rate-limited"` and `detail.retryAfter` in seconds: use it to show a message.
 
-A farm can always look new by clearing its data, so a new device gets no advantage: it shares the count of its
-address. With `devices: true` the challenge response sets a random, signed, first-party cookie
-(`__Host-`, HttpOnly, SameSite=Strict, 30 days). Only after a day does it count as a known device, with its own
-count and a separate, larger allowance on a shared address. Copying one cookie to many machines makes them one
-device; collecting many is capped by the "known devices only" rows. No browser fingerprinting: it is easy to
-fake for a farm and invasive for everyone else.
+## Limits
+
+```js
+const qgate = createQgate({
+  // ...
+  limits: { email: { max: 3, windowSeconds: 86400 } },
+});
+await qgate.verifyWithRecaptcha({ /* ... */ limitBy: { email: body.email } }); // or verify(response, { limitBy })
+```
+
+- The fourth submission with the same e-mail within a day fails with `limit-exceeded`.
+- Only submissions that pass everything else count. With `verify()` alone, call Google first.
+- Spellings of the same mailbox count as one: case, `+tag`, and dots in Gmail addresses.
+- Values are stored only as a keyed hash until the window ends. Empty values are skipped, so check required
+  fields yourself.
+- Good for sign-ups, trials, coupons, card attempts. Be careful with sign-in: somebody who passes both checks could use
+  up another person's attempts. A farm with a new mailbox for each request is not stopped either, but it has to get
+  one mailbox per `max` passes.
 
 ## Farms
 
@@ -44,9 +63,7 @@ clock. Each farm tries 80,000 requests in one hour.
 | today, one address | 72,000 |
 | escalation, one address | 110 |
 | escalation, a whole /24 (256 addresses) | 440 |
-| escalation + devices, one address, cookies cleared | 110 |
-| escalation + devices, one address, 5,000 cookies collected earlier | 880 |
-| escalation, a new residential address every time | **80,000, all at the base work** |
+| escalation, a new residential address every time | **80,000, all at the base work**: use `limits` |
 
 A million passes a day takes 1 address today and at least 379 addresses in 95 different /24 networks with escalation.
 
@@ -66,7 +83,7 @@ worth to a farm depends on the site, and we do not know it.
 
 So exponential work does make a farm lose money, around the 150th request for a farm of browsers and the 220th
 for a GPU. No person waits that long, so from the 111th we refuse instead: it is stricter for the farm, and free
-for the server. Prices: RTX 4090 at $0.33/h and 22 GH/s, cloud core at $0.0035/h (sources in PR 17, `MEMORY_HARD.md`).
+for the server. Prices: RTX 4090 at $0.33/h and 22 GH/s, cloud core at $0.0035/h (sources in pull request 17).
 
 **Rotating addresses escape this.** Residential proxies list at about $0.5 to $8 per GB
 ([comparison, November-December 2026](https://www.proxycorner.com/blog/cheapest-residential-proxies-2026-prices-compared)). We
@@ -75,19 +92,17 @@ extra cost escalation really imposes on a careful farm.
 
 ## Real people on a shared address
 
-Everyone sends one form in the same hour. "Seen before" (60%) is an assumption. Waits are desktop averages; phones
-are unmeasured and slower.
+Everyone sends one form in the same hour. Waits are desktop averages; phones are unmeasured and slower.
 
 | Shared address | Up to 1 s | 1 to 30 s | Refused |
 |---|---|---|---|
-| 30 people | 100% | 0% | 0% |
+| 50 people | 100% | 0% | 0% |
 | 100 people | 60% | 40% | 0% |
-| 100 people, devices, 60% seen before | 100% | 0% | 0% |
 | 300 people | 20% | 17% | 63% |
-| 300 people, devices, 60% seen before | 80% | 17% | 3% |
-| 1,000 people, devices, 60% seen before | 54% | 17% | 29% |
+| 300 people, `free: 150, step: 50` | 100% | 0% | 0% |
 | 30 people and a farm | 0% | 0% | 100% |
-| 30 people and a farm, devices, 60% seen before | 60% | 0% | 40% |
+
+The price of the larger allowance: a farm on one address then gets 550 passes an hour instead of 110.
 
 Mobile operators can put hundreds or thousands of customers behind one IPv4 address
 ([Cloudflare](https://blog.cloudflare.com/detecting-cgn-to-reduce-collateral-damage/)). What matters is how many use
@@ -96,17 +111,13 @@ Someone on a shared address can also use up its allowance on purpose.
 
 ## Privacy
 
-- Without `devices`: nothing is stored on the visitor's device. Addresses are kept only as a keyed hash, for up to
-  one window after the first request (they were kept for two minutes).
-- With `devices`: the cookie is an identifier on the visitor's device. In the EU this falls under Article 5(3) of the
-  ePrivacy Directive. Whether it is "strictly necessary", and so exempt from consent, depends on the case and on
-  national law: the adopter must check it and list the cookie in its policy. qGATE today promises "no cookies", so
-  that text would have to say "unless you turn on device recognition".
+Nothing is stored on the visitor's device. On the server, addresses and `limits` values are kept only as a keyed hash:
+addresses for up to one window after the first request (with the per-minute limits it is two minutes), `limits` values
+for their window. The adopter should mention it in its privacy policy.
 
-## Before enabling it anywhere
+## Known gaps
 
-- Try the defaults on real traffic, and measure phones.
-- Show people who are refused what to do: today `qgate.js` only emits `qgate:error` and leaves the field empty.
-- Add the options to the sidecar and decide the wording on cookies.
-- For rotating farms, limit what the farm wants (sign-ups per email domain, attempts per account, orders per
-  card). Only the site knows those values, so qGATE could offer a counter for them but not guess them.
+- The defaults were tried in simulation only, not on real traffic, and phones are unmeasured. Start with a high `free`
+  and lower it while watching `rate-limited` answers.
+- Without a client IP (`{ ip }` or `trustProxy`) escalation is off, and a warning is logged once.
+- `memoryStore()` counts per process: with more than one instance use Redis or SQL.

@@ -5,7 +5,6 @@ import { createQgate, memoryStore, type QgateOptions } from "../src/index.ts";
 import { clock, HOST, human, req, responseFor, SECRET } from "./helpers.ts";
 
 const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 // 4 free requests an hour, then one more bit every 2; refused above 18 bits.
 const escalation = { free: 4, step: 2, maxDifficulty: 18 };
 
@@ -20,8 +19,8 @@ function setup(extra: Partial<QgateOptions> = {}) {
     escalation,
     ...extra,
   });
-  const ask = async (ip: string, cookie?: string) => {
-    const r = await q.challengeHandler(req("/qgate/challenge", { headers: cookie ? { cookie } : {} }), { ip });
+  const ask = async (ip: string) => {
+    const r = await q.challengeHandler(req(), { ip });
     const body = (await r.json()) as { challenge?: string; difficulty?: number };
     return {
       status: r.status,
@@ -31,9 +30,9 @@ function setup(extra: Partial<QgateOptions> = {}) {
       cookie: r.headers.get("set-cookie"),
     };
   };
-  const difficulties = async (n: number, ip: (i: number) => string, cookie?: string) => {
+  const difficulties = async (n: number, ip: (i: number) => string) => {
     const out: (number | undefined)[] = [];
-    for (let i = 0; i < n; i++) out.push((await ask(ip(i), cookie)).d);
+    for (let i = 0; i < n; i++) out.push((await ask(ip(i))).d);
     return out;
   };
   return { c, q, ask, difficulties };
@@ -102,61 +101,13 @@ test("a reCAPTCHA Google rejects counts as a strike; an expired, missing or misc
   assert.equal(await next({ success: true, hostname: HOST }, "token"), 12);
 });
 
-test("no cookie unless devices is on", async () => {
+test("no cookie is ever set", async () => {
   assert.equal((await setup().ask("203.0.113.9")).cookie, null);
 });
 
-const devices = { escalation: { ...escalation, devices: true } };
-const pair = (setCookie: string | null): string => setCookie?.split(";")[0] ?? "";
-
-test("a device seen before today keeps the base work behind a busy shared address", async () => {
-  const { c, ask, difficulties } = setup(devices);
-  const first = await ask("203.0.113.9");
-  assert.match(first.cookie ?? "", /^__Host-qgate=[^;]+; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
-  c.t += DAY;
-  await difficulties(16, () => "203.0.113.9");
-  assert.equal((await ask("203.0.113.9")).status, 429, "unknown devices are refused");
-  const known = await ask("203.0.113.9", pair(first.cookie));
-  assert.deepEqual([known.d, known.cookie], [12, null]);
-});
-
-test("a cookie collected today, forged or altered gives nothing", async () => {
-  const { c, ask, difficulties } = setup(devices);
-  const old = pair((await ask("198.51.100.1")).cookie);
-  c.t += DAY;
-  await difficulties(16, () => "203.0.113.9");
-  const fresh = pair((await ask("198.51.100.1")).cookie);
-  const forged = `${old.slice(0, -4)}AAAA`;
-  for (const cookie of [fresh, forged, "__Host-qgate=x", "__Host-qgate=a.b.c"])
-    assert.equal((await ask("203.0.113.9", cookie)).status, 429, cookie);
-});
-
-test("each known device has its own growing work, on any address", async () => {
-  const { c, ask, difficulties } = setup(devices);
-  const cookie = pair((await ask("203.0.113.9")).cookie);
-  c.t += DAY;
-  assert.deepEqual(await difficulties(8, (i) => `198.51.${i}.1`, cookie), [12, 12, 12, 12, 13, 13, 14, 14]);
-});
-
-test("a stock of known devices behind one address still adds up, with eight times the allowance", async () => {
-  const { c, ask } = setup(devices);
-  const stock: string[] = [];
-  for (let i = 0; i < 40; i++) stock.push(pair((await ask(`10.${i}.0.1`)).cookie));
-  c.t += DAY;
-  const d: (number | undefined)[] = [];
-  for (const cookie of stock) d.push((await ask("203.0.113.9", cookie)).d);
-  assert.deepEqual([d[31], d[32]], [12, 13]);
-});
-
-test("escalated challenges live long enough to be solved", async () => {
-  const { ask, difficulties } = setup();
-  const life = (challenge: string) => {
-    const p = peekChallenge(challenge);
-    return p && p.exp - p.iat;
-  };
-  assert.equal(life((await ask("203.0.113.9")).challenge), 120);
-  await difficulties(4, () => "203.0.113.9");
-  assert.equal(life((await ask("203.0.113.9")).challenge), 600);
+test("challenges live 10 minutes, to be solved in time and renewed rarely", async () => {
+  const p = peekChallenge((await setup().ask("203.0.113.9")).challenge);
+  assert.equal(p && p.exp - p.iat, 600);
 });
 
 test("invalid escalation settings are refused at startup", () => {

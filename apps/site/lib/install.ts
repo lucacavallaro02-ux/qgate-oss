@@ -123,6 +123,7 @@ export const ERROR_CODES = [
   "insufficient-work",
   "rate-limited",
   "low-score",
+  "limit-exceeded",
   "recaptcha-failed",
   "recaptcha-unreachable",
 ];

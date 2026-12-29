@@ -25,6 +25,7 @@ import {
   requestHostname,
 } from "./http.ts";
 import { createEscalation, type EscalationOptions, type Work } from "./escalation.ts";
+import { createLimits, type LimitOptions } from "./limits.ts";
 import { computeScore, MIN_SCORE } from "./score.ts";
 import { memoryStore, type Store } from "./store.ts";
 import { verifyRecaptcha, type RecaptchaResult } from "./recaptcha.ts";
@@ -43,6 +44,7 @@ export type ErrorCode =
   | "insufficient-work"
   | "rate-limited"
   | "low-score"
+  | "limit-exceeded"
   | "recaptcha-failed"
   | "recaptcha-unreachable";
 
@@ -68,10 +70,12 @@ export interface QgateOptions {
   /** Base difficulty in leading zero bits, 12..22. Default 18 (docs/BENCHMARKS.md). Rises per IP under load. */
   difficulty?: number;
   /**
-   * EXPERIMENTAL, off by default: work that keeps doubling for the same address, network or device over an
-   * hour, instead of the per-minute limits. Read docs/ESCALATION.md first.
+   * Off by default: work that keeps doubling for the same address or network over an hour, then a refusal,
+   * instead of the per-minute limits. `{}` for the defaults. See docs/ESCALATION.md.
    */
   escalation?: EscalationOptions;
+  /** Off by default: how often the same value (e-mail, account...) may pass, see `limitBy` in verify(). */
+  limits?: Record<string, LimitOptions>;
   /** Challenge lifetime in seconds, 30..600. Default 120. */
   challengeTtl?: number;
   /** Implied hashes per second above which the score drops (native/GPU solver). */
@@ -102,6 +106,8 @@ export interface VerifyOptions {
   ip?: string;
   /** When given, the challenge must have been requested for this action. */
   action?: string;
+  /** Values to count against `limits`, for example { email }. Counted only when everything else passed. */
+  limitBy?: Record<string, string | undefined>;
 }
 
 export interface VerifyWithRecaptchaInput {
@@ -114,6 +120,8 @@ export interface VerifyWithRecaptchaInput {
   /** Default 0.5. */
   minQgateScore?: number;
   action?: string;
+  /** Values to count against `limits`. Counted only when both checks passed. */
+  limitBy?: Record<string, string | undefined>;
   /** Check Google's `hostname` against `hostnames`. Default true; Google's test keys need false. */
   checkRecaptchaHostname?: boolean;
 }
@@ -180,6 +188,7 @@ export function createQgate(options: QgateOptions) {
   const escalation = options.escalation
     ? createEscalation(options.escalation, { difficulty, ttl, keys, store, now })
     : null;
+  const allow = createLimits(options.limits ?? {}, { key: keys[0] as Uint8Array, store });
   const signingKeys: SigningKey[] | null = options.tokens ? parseSigningKeys(options.tokens.signingKeys) : null;
   const tokenTtl = options.tokens?.ttl ?? 120;
   const ownPublicKeys: Record<string, Uint8Array> = Object.fromEntries(
@@ -187,7 +196,7 @@ export function createQgate(options: QgateOptions) {
   );
 
   /** Per-IP limit and difficulty. Without a client IP nothing is shared: no limit, no bump (S2). */
-  async function workFor(ip: string | null, headers: Headers): Promise<Work> {
+  async function workFor(ip: string | null): Promise<Work> {
     if (ip === null) {
       if (!warnedNoIp) {
         warnedNoIp = true;
@@ -197,7 +206,7 @@ export function createQgate(options: QgateOptions) {
       }
       return { difficulty, ttl };
     }
-    if (escalation) return escalation.workFor(ip, headers);
+    if (escalation) return escalation.workFor(ip);
     const n = await store.hit(hashKey(`r:${Math.floor(now() / 60_000)}:`, ipBucket(ip)), 120);
     if (n > HARD_LIMIT_PER_MINUTE) throw new HttpFailure(429, "rate-limited");
     let d = difficulty;
@@ -216,7 +225,7 @@ export function createQgate(options: QgateOptions) {
       const actionParam = new URL(req.url).searchParams.get("action");
       const action = actionParam === null || actionParam === "" ? DEFAULT_ACTION : actionParam;
       if (!ACTION_RE.test(action)) throw new HttpFailure(400, "bad-request");
-      const work = await workFor(clientIp(req.headers, trustProxy, ctx.ip), req.headers);
+      const work = await workFor(clientIp(req.headers, trustProxy, ctx.ip));
       const t = now();
       const { challenge, payload } = issueChallenge({
         hmacKey: keys[0] as Uint8Array,
@@ -228,11 +237,7 @@ export function createQgate(options: QgateOptions) {
         nowMs: t,
         action,
       });
-      return jsonResponse(
-        { challenge, difficulty: work.difficulty, expiresAt: payload.exp },
-        200,
-        work.cookie ? { "set-cookie": work.cookie } : {},
-      );
+      return jsonResponse({ challenge, difficulty: work.difficulty, expiresAt: payload.exp });
     } catch (e) {
       if (e instanceof HttpFailure) return jsonResponse({ error: e.code }, e.status, e.headers);
       throw e;
@@ -271,8 +276,18 @@ export function createQgate(options: QgateOptions) {
     }
   }
 
+  /** Applies `limits` to a submission that passed everything else. */
+  async function withLimits(v: VerifyResult, limitBy: VerifyOptions["limitBy"]): Promise<VerifyResult> {
+    if (!v.success || !limitBy || (await allow(limitBy))) return v;
+    return { ...v, success: false, "error-codes": ["limit-exceeded"] };
+  }
+
   /** Verifies the `qgate-response` form field. Single use: a second call with the same value fails. */
   async function verify(response: unknown, opts: VerifyOptions = {}): Promise<VerifyResult> {
+    return withLimits(await verifyResponse(response, opts), opts.limitBy);
+  }
+
+  async function verifyResponse(response: unknown, opts: VerifyOptions): Promise<VerifyResult> {
     if (opts.action !== undefined && !ACTION_RE.test(opts.action)) throw new QgateConfigError("qgate: invalid action");
     if (response === undefined || response === null || response === "") {
       return failMode === "open"
@@ -348,6 +363,10 @@ export function createQgate(options: QgateOptions) {
         errors.push("recaptcha-failed");
       }
     }
+    if (ok && input.limitBy && !(await allow(input.limitBy))) {
+      ok = false;
+      errors.push("limit-exceeded");
+    }
     return { success: ok, qgate: q, recaptcha: rc.result, "error-codes": errors };
   }
 
@@ -407,7 +426,8 @@ export function createQgate(options: QgateOptions) {
     verify,
     verifyWithRecaptcha,
     /** Token mode: verifies a `qg1.` token (signature, hostname, action, expiry, single use). */
-    verifyToken: (token: unknown, opts: VerifyOptions = {}) => tokenVerifier(token, opts),
+    verifyToken: async (token: unknown, opts: VerifyOptions = {}) =>
+      withLimits(await tokenVerifier(token, opts), opts.limitBy),
     /** Public keys of the active signing keys, for verify-only services (JSON { kid: b64url }). */
     publicKeys: ownPublicKeys,
     failMode,

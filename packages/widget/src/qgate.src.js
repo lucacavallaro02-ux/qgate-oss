@@ -10,6 +10,9 @@
   var ACTION_RE = /^[A-Za-z0-9_/-]{1,64}$/;
   var FIELD = "qgate-response";
   var REFRESH_BEFORE_MS = 15000;
+  // Every challenge counts towards the visitor's limit, so none is requested for a page nobody uses.
+  var IDLE_MS = 30 * 60000;
+  var AFTER_SUBMIT_MS = 3000;
   var core = qgateCore();
   var script = document.currentScript;
 
@@ -37,20 +40,21 @@
   var workerUrl = script && script.src ? sameOrigin(new URL("qgate-worker.js", script.src).href, null) : null;
 
   var interactions = 0;
-  document.addEventListener(
-    "pointerdown",
-    function () {
-      interactions++;
-    },
-    { passive: true, capture: true },
-  );
-  document.addEventListener(
-    "keydown",
-    function () {
-      interactions++;
-    },
-    { passive: true, capture: true },
-  );
+  var lastActive = Date.now();
+  function onActivity(type, isInteraction) {
+    document.addEventListener(
+      type,
+      function () {
+        if (isInteraction) interactions++;
+        lastActive = Date.now();
+        renewStale();
+      },
+      { passive: true, capture: true },
+    );
+  }
+  onActivity("pointerdown", true);
+  onActivity("keydown", true);
+  onActivity("pointermove", false);
 
   function signals() {
     var ua = navigator.userAgent || "";
@@ -120,7 +124,11 @@
   function getJson(url, init) {
     return fetch(url.href, init).then(function (r) {
       return r.json().then(function (j) {
-        if (!r.ok) throw new Error((j && j.error) || "error");
+        if (!r.ok) {
+          var err = new Error((j && j.error) || "error");
+          err.retryAfter = Number(r.headers.get("retry-after")) || 0;
+          throw err;
+        }
         return j;
       });
     });
@@ -143,7 +151,7 @@
         expiresAt: 0,
         timer: 0,
         started: false,
-        staleWhileHidden: false,
+        stale: false,
       };
       states.set(form, s);
     }
@@ -182,12 +190,25 @@
     if (value) {
       s.timer = setTimeout(
         function () {
-          // Hidden tab: no background CPU or requests; refreshed when the tab is visible again.
-          if (document.visibilityState === "hidden") s.staleWhileHidden = true;
-          else quiet(run(s, true));
+          renew(s);
         },
         Math.max(1000, expiresAt - Date.now() - REFRESH_BEFORE_MS),
       );
+    }
+  }
+
+  // Hidden or abandoned page: no background CPU or requests; renewed as soon as somebody is back.
+  function renew(s) {
+    if (document.visibilityState === "hidden" || Date.now() - lastActive > IDLE_MS) s.stale = true;
+    else quiet(run(s, true));
+  }
+
+  function renewStale() {
+    if (document.visibilityState === "hidden") return;
+    for (var i = 0; i < attached.length; i++) {
+      if (!attached[i].stale) continue;
+      attached[i].stale = false;
+      quiet(run(attached[i], true));
     }
   }
 
@@ -229,7 +250,9 @@
       .catch(function (e) {
         // On failure the field is left empty (or keeps a still-valid value): the server's failMode decides.
         if (Date.now() >= s.expiresAt) setValue(s, "", 0);
-        emit(s, "qgate:error", { code: String((e && e.message) || "error") });
+        var detail = { code: String((e && e.message) || "error") };
+        if (e && e.retryAfter) detail.retryAfter = e.retryAfter; // seconds
+        emit(s, "qgate:error", detail);
         throw e;
       })
       .finally(function () {
@@ -244,14 +267,8 @@
 
   var attached = [];
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") return;
-    for (var i = 0; i < attached.length; i++) {
-      var s = attached[i];
-      if (s.staleWhileHidden) {
-        s.staleWhileHidden = false;
-        quiet(run(s, true));
-      }
-    }
+    if (document.visibilityState !== "hidden") lastActive = Date.now();
+    renewStale();
   });
 
   function attach(form) {
@@ -273,11 +290,17 @@
       form.addEventListener("pointerdown", start, true);
       form.addEventListener("keydown", start, true);
     }
-    // A value is single use. After the browser has read the form (the submit event comes first),
-    // prepare a fresh one for pages that stay open (AJAX forms, failed logins). No preventDefault.
+    // A value is single use. After the browser has read the form (the submit event comes first), mark it
+    // used, and prepare a fresh one if the page stays open (AJAX forms, failed logins): most submits leave
+    // the page, and the request would be wasted. execute() never waits for this. No preventDefault.
     form.addEventListener("submit", function () {
       setTimeout(function () {
-        if (s.value) quiet(run(s, true));
+        if (!s.value) return;
+        s.expiresAt = 0;
+        clearTimeout(s.timer);
+        s.timer = setTimeout(function () {
+          renew(s);
+        }, AFTER_SUBMIT_MS);
       }, 0);
     });
   }
