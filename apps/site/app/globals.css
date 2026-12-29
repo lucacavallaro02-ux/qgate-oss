@@ -38,15 +38,14 @@
   --animate-pulse-line: pulse-line 3.2s linear infinite;
   --animate-spin-slow: spin 1.1s linear infinite;
 
-  /* Focus-pull entrance: blur + rise, no opacity, so text never sits at a failing contrast. */
+  /* Entrance: a short rise only. No opacity (text never sits at a failing contrast) and no
+     blur filter (Safari clips a blurred layer to its box, which leaves hard-edged ghosts). */
   @keyframes enter {
     from {
       transform: translateY(14px);
-      filter: blur(8px);
     }
     to {
       transform: none;
-      filter: none;
     }
   }
   @keyframes pulse-line {
@@ -299,6 +298,24 @@
     text-decoration-color: var(--color-copper);
   }
 
+  /* Long words in some languages (ru, uk, el, sl) must not push a column past a 320px screen. */
+  .wrap.grid > *,
+  .wrap > .grid > * {
+    min-width: 0;
+  }
+  h1,
+  h2,
+  h3 {
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  @media (max-width: 40rem) {
+    .btn {
+      white-space: normal;
+      text-align: center;
+    }
+  }
+
   .enter {
     animation: var(--animate-enter);
     animation-delay: calc(var(--i, 0) * 90ms + 80ms);
@@ -369,11 +386,9 @@
 @keyframes qg-pop {
   from {
     transform: translateY(10px) scale(0.97);
-    filter: blur(4px);
   }
   to {
     transform: none;
-    filter: none;
   }
 }
 @keyframes qg-fade {
