@@ -61,6 +61,7 @@ A1 bots and AI agents solving challenges at scale, including GPU/ASIC SHA-256. A
 - Challenges are cheap to fetch, so an attacker can pre-fetch and solve offline within the TTL; per-IP rate limits and adaptive difficulty bound this.
 
 ### T7. IP-based limits and `trustProxy` (A6)
+- `escalation` (off by default) replaces the per-minute limits with work that keeps doubling over an hour per address and network, then a refusal. It can lock out people who share an address with a farm, and does not stop rotating residential addresses; `limits` (off by default) caps passes per e-mail or account instead, and can be used against the owner of that account. See [ESCALATION.md](ESCALATION.md).
 - With `trustProxy: false` (default) the IP is the socket address. With `true`, the library takes the right-most untrusted entry of `X-Forwarded-For` as appended by the adopter's own proxy, never the left-most (client-controlled) one.
 - Risk: `trustProxy: true` without a proxy lets any client choose its IP and dodge rate limits. Docs say so next to the option.
 

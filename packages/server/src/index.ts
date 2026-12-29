@@ -26,6 +26,8 @@ export {
   type VerifyWithRecaptchaInput,
   type VerifyWithRecaptchaResult,
 } from "./qgate.ts";
+export type { EscalationOptions } from "./escalation.ts";
+export type { LimitOptions } from "./limits.ts";
 export { memoryStore, redisStore, sqlStore, sqlStoreSchema, type RedisLike, type Store } from "./store.ts";
 export { computeScore, parseSignals, type Signals } from "./score.ts";
 export { generateSecret, parseSecret, QgateConfigError } from "./keys.ts";

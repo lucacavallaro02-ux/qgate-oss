@@ -135,6 +135,8 @@ default 0.5). A failing reCAPTCHA always fails. Google unreachable fails (closed
 | `store` | `memoryStore()` | single use + counters. **One process only**; use `redisStore(client)` (ioredis or node-redis) or `sqlStore({ query, dialect })` with more than one instance |
 | `difficulty` | 18 | leading zero bits, 12..22; +2/+4/+6 per IP above 30/120/600 challenges a minute, 429 above 1200 |
 | `challengeTtl` | 120 s | 30..600 |
+| `escalation` | off | `{}` replaces the per-minute limits: work keeps doubling per address and network over an hour, then 429. See [ESCALATION.md](https://github.com/lucacavallaro02-ux/qgate-oss/blob/main/docs/ESCALATION.md) |
+| `limits` | off | `{ email: { max: 3, windowSeconds: 86400 } }`: passes per value given as `limitBy: { email }` to `verify`, `verifyWithRecaptcha` or `verifyToken`; then `limit-exceeded` |
 | `maxHashRate` | 20 000 000 | implied H/s above which the score drops by 0.5 |
 | `minHumanMs` | 1000 | faster than this from challenge to verification: -0.3 |
 | `trustProxy` | false | `true`/number of proxies: client IP from X-Forwarded-For counted from the right |
@@ -152,7 +154,9 @@ QGATE_SECRET=... QGATE_HOSTNAMES=example.com npx qgate serve --port 8787
 Route `/qgate/*` to it from nginx/Caddy; call `POST http://127.0.0.1:8787/verify` with
 `response=<qgate-response>&action=login` from PHP, Python, Ruby... It answers like Google's siteverify.
 `/verify` accepts only loopback callers unless `QGATE_VERIFY_SECRET` is set. `REDIS_URL` for more
-than one sidecar. See `examples/php` and `examples/python-flask`.
+than one sidecar. `QGATE_ESCALATION='{}'` and `QGATE_LIMITS='{"email":{"max":3,"windowSeconds":86400}}'` turn on
+the options of the same name; then add `remoteip=<client IP>` and `limit_email=<address>` to `/verify`, after
+reCAPTCHA has passed. See `examples/php` and `examples/python-flask`.
 
 ## Key rotation
 

@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url";
 import { createQgate } from "./index.ts";
 import { parseJsonObject } from "./http.ts";
 import { readNodeBody, sendResponse, toRequest } from "./node.ts";
+import type { EscalationOptions } from "./escalation.ts";
 import { QgateConfigError } from "./keys.ts";
+import type { LimitOptions } from "./limits.ts";
 import { memoryStore, redisStore, type RedisLike, type Store } from "./store.ts";
 
 export interface SidecarOptions {
@@ -49,6 +51,17 @@ async function storeFromEnv(env: SidecarOptions["env"]): Promise<{ store: Store;
   };
 }
 
+/** A JSON object from an environment variable, or undefined when it is not set. */
+function objectFromEnv(env: SidecarOptions["env"], name: string): Record<string, unknown> | undefined {
+  const text = env[name];
+  if (!text) return undefined;
+  try {
+    return parseJsonObject(text);
+  } catch {
+    throw new QgateConfigError(`qgate: ${name} must be a JSON object`);
+  }
+}
+
 export async function startSidecar(o: SidecarOptions): Promise<http.Server> {
   const env = o.env;
   const hostnames = (env.QGATE_HOSTNAMES ?? "")
@@ -65,6 +78,9 @@ export async function startSidecar(o: SidecarOptions): Promise<http.Server> {
     trustProxy: env.QGATE_TRUST_PROXY === undefined ? 1 : Number(env.QGATE_TRUST_PROXY),
     ...(env.QGATE_DIFFICULTY ? { difficulty: Number(env.QGATE_DIFFICULTY) } : {}),
     ...(env.QGATE_FAIL_MODE === "open" ? { failMode: "open" as const } : {}),
+    // Values are validated by createQgate.
+    escalation: objectFromEnv(env, "QGATE_ESCALATION") as EscalationOptions | undefined,
+    limits: objectFromEnv(env, "QGATE_LIMITS") as Record<string, LimitOptions> | undefined,
     ...(env.QGATE_SIGNING_KEYS ? { tokens: { signingKeys: env.QGATE_SIGNING_KEYS } } : {}),
   });
   // src/sidecar.ts in the repo, dist/server/src/sidecar.js in the npm package.
@@ -123,10 +139,17 @@ export async function startSidecar(o: SidecarOptions): Promise<http.Server> {
         }
         const action = typeof p.action === "string" && p.action !== "" ? p.action : undefined;
         const response = p.response;
+        // limit_email=... counts against the "email" entry of QGATE_LIMITS.
+        const limitBy = Object.fromEntries(
+          Object.entries(p).flatMap(([k, v]) =>
+            k.startsWith("limit_") && typeof v === "string" ? [[k.slice("limit_".length), v]] : [],
+          ),
+        );
+        const opts = { action, limitBy, ...(typeof p.remoteip === "string" ? { ip: p.remoteip } : {}) };
         const r =
           typeof response === "string" && response.startsWith("qg1.") && env.QGATE_SIGNING_KEYS
-            ? await qgate.verifyToken(response, { action })
-            : await qgate.verify(response, { action });
+            ? await qgate.verifyToken(response, opts)
+            : await qgate.verify(response, opts);
         return json(res, 200, r);
       }
       json(res, 404, { error: "not-found" });
